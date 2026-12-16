@@ -304,6 +304,63 @@ class TestICSCalendar(unittest.TestCase):
         self.assertTrue(partial)
         self.assertEqual(statuses[0]["status"], "error")
 
+    def test_long_running_unbounded_rrule_fast_forward_and_multiday_overlap(self):
+        tz = resolve_zone("Europe/Dublin")
+        long_ics = b"""BEGIN:VCALENDAR\r
+VERSION:2.0\r
+BEGIN:VEVENT\r
+UID:daily-1970@test\r
+DTSTART;TZID=Europe/Dublin:19700101T090000\r
+DTEND;TZID=Europe/Dublin:19700101T093000\r
+RRULE:FREQ=DAILY;INTERVAL=2\r
+SUMMARY:Every Other Day Since 1970\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:weekly-1970@test\r
+DTSTART;TZID=Europe/Dublin:19700105T110000\r
+DTEND;TZID=Europe/Dublin:19700105T113000\r
+RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO\r
+SUMMARY:Biweekly Since 1970\r
+END:VEVENT\r
+BEGIN:VEVENT\r
+UID:conf-overlap@test\r
+DTSTART;VALUE=DATE:20261214\r
+DTEND;VALUE=DATE:20261218\r
+SUMMARY:Multi-Day Conference\r
+TRANSP:OPAQUE\r
+END:VEVENT\r
+END:VCALENDAR\r
+"""
+        feed = LoadedFeed(alias="long", status="ok", data=long_ics)
+        start = datetime(2026, 12, 14, 0, 0, tzinfo=tz)
+        end = datetime(2026, 12, 20, 0, 0, tzinfo=tz)
+        events, _, partial = collect_events([feed], start, end, tz)
+        self.assertFalse(partial)
+
+        # 1970-01-01 to 2026-12-14 is 20801 days (odd), so INTERVAL=2 hits even offsets: 15, 17, 19 Dec
+        daily = [e.start.date().isoformat() for e in events if e.uid == "daily-1970@test"]
+        self.assertEqual(daily, ["2026-12-15", "2026-12-17", "2026-12-19"])
+
+        # 1970-01-05 (Mon) to 2026-12-14 (Mon) is 2971 weeks (odd), so biweekly hits 1970 + 2972w -> 21 Dec (0 in 14..20),
+        # and checking 20..23 Dec finds 21 Dec!
+        events2, _, _ = collect_events(
+            [feed],
+            datetime(2026, 12, 20, 0, 0, tzinfo=tz),
+            datetime(2026, 12, 23, 0, 0, tzinfo=tz),
+            tz,
+        )
+        weekly = [e.start.date().isoformat() for e in events2 if e.uid == "weekly-1970@test"]
+        self.assertEqual(weekly, ["2026-12-21"])
+
+        # Multi-day conference overlapping a narrower single-day window still appears
+        mid, _, _ = collect_events(
+            [feed],
+            datetime(2026, 12, 16, 0, 0, tzinfo=tz),
+            datetime(2026, 12, 17, 0, 0, tzinfo=tz),
+            tz,
+        )
+        self.assertTrue(any(e.uid == "conf-overlap@test" for e in mid))
+
     def test_feed_store_etag_cache_and_secret_url_never_on_disk_or_errors(self):
         secret_url = "https://example.com/private/super-secret-token-xyz123/calendar.ics?token=abc999"
         calls: list[dict] = []

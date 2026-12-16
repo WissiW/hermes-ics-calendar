@@ -328,6 +328,7 @@ def _expand_rrule(
     dtstart: datetime,
     src_tz: tzinfo,
     rrule_raw: str,
+    window_start: datetime,
     window_end: datetime,
 ) -> list[datetime]:
     """Expand an RFC 5545 RRULE up to *window_end*, keeping wall-clock time across DST."""
@@ -354,6 +355,7 @@ def _expand_rrule(
 
     wall_h, wall_m, wall_s = dtstart.hour, dtstart.minute, dtstart.second
     start_date = dtstart.date()
+    win_start_local_date = window_start.astimezone(src_tz).date()
     limit_utc = window_end.astimezone(timezone.utc)
     if until is not None:
         until_utc = until.astimezone(timezone.utc)
@@ -379,6 +381,11 @@ def _expand_rrule(
 
     if freq == "DAILY":
         cur = start_date
+        if count is None:
+            jump_to = win_start_local_date - timedelta(days=2)
+            if jump_to > cur:
+                steps = (jump_to - cur).days // interval
+                cur += timedelta(days=steps * interval)
         byday_wds = {wd for _, wd in byday}
         while iters < _MAX_EXPANSION_ITERATIONS:
             iters += 1
@@ -394,6 +401,12 @@ def _expand_rrule(
         wkst = _ICS_WEEKDAYS.get(rr.get("WKST", "MO").upper(), 0)
         offset_to_wkst = (start_date.weekday() - wkst) % 7
         week_start = start_date - timedelta(days=offset_to_wkst)
+        if count is None:
+            jump_to = win_start_local_date - timedelta(days=14)
+            if jump_to > week_start:
+                weeks_diff = (jump_to - week_start).days // 7
+                steps = weeks_diff // interval
+                week_start += timedelta(weeks=steps * interval)
         while iters < _MAX_EXPANSION_ITERATIONS:
             iters += 1
             days_in_week = sorted(week_start + timedelta(days=(wd - wkst) % 7) for wd in wds)
@@ -412,6 +425,11 @@ def _expand_rrule(
 
     elif freq == "MONTHLY":
         ym = start_date.year * 12 + (start_date.month - 1)
+        if count is None:
+            target_ym = win_start_local_date.year * 12 + (win_start_local_date.month - 1) - 2
+            if target_ym > ym:
+                steps = (target_ym - ym) // interval
+                ym += steps * interval
         while iters < _MAX_EXPANSION_ITERATIONS:
             iters += 1
             year, month = divmod(ym, 12)
@@ -431,6 +449,11 @@ def _expand_rrule(
 
     elif freq == "YEARLY":
         year = start_date.year
+        if count is None:
+            target_year = win_start_local_date.year - 1
+            if target_year > year:
+                steps = (target_year - year) // interval
+                year += steps * interval
         months = sorted(set(bymonth)) if bymonth else [start_date.month]
         while iters < _MAX_EXPANSION_ITERATIONS:
             iters += 1
@@ -580,7 +603,7 @@ def expand_vcalendar(
 
         rrule_prop = comp.first("RRULE")
         if rrule_prop is not None:
-            occ_starts = _expand_rrule(dtstart, src_tz, rrule_prop.value, window_end)
+            occ_starts = _expand_rrule(dtstart, src_tz, rrule_prop.value, window_start, window_end)
         else:
             occ_starts = [dtstart]
 
