@@ -1,0 +1,65 @@
+name: ics-calendar
+version: 0.1.0
+manifest_version: 2
+api_version: 1
+license: MIT
+author: WissiW
+homepage: https://github.com/WissiW/hermes-ics-calendar
+description: Zero-dependency read-only ICS (RFC 5545) calendar agenda, next event, conflict check, and multi-calendar free-slot finder with Windows TZID and DST recurrence support.
+requires_hermes: ">=1.0.0"
+tags:
+  - calendar
+  - ics
+  - availability
+  - scheduling
+provides_tools:
+  - ics_agenda
+  - ics_next_event
+  - ics_free_slots
+  - ics_conflicts
+config_schema:
+  feeds:
+    type: secret
+    env: ICS_CALENDAR_FEEDS
+    label: Calendar ICS feeds
+    description: "Private or public HTTPS/webcal ICS feed URLs, one per line as alias=https://... (or JSON object/list). Stored as a secret; never written to config.yaml or logs."
+  local_files:
+    type: list
+    default: []
+    label: Local ICS files
+    description: "Optional list of local .ics file paths (or 'alias=/path/to/file.ics' strings) to include alongside remote feeds."
+  default_timezone:
+    type: str
+    default: UTC
+    label: Default timezone
+    description: "IANA or Windows timezone name (e.g. Europe/Dublin, America/New_York) used when a tool call omits timezone."
+  working_hours_start:
+    type: str
+    default: "09:00"
+    label: Working hours start
+    description: "Default daily start time (HH:MM, 24-hour) for free-slot searches."
+  working_hours_end:
+    type: str
+    default: "18:00"
+    label: Working hours end
+    description: "Default daily end time (HH:MM, 24-hour) for free-slot searches."
+  working_days:
+    type: str
+    default: "mon,tue,wed,thu,fri"
+    label: Working days
+    description: "Comma-separated weekdays (mon,tue,wed,thu,fri,sat,sun) considered in free-slot searches."
+  buffer_minutes:
+    type: int
+    default: 0
+    label: Default meeting buffer (minutes)
+    description: "Padding in minutes added before and after busy events when finding free slots."
+  privacy_mode:
+    type: bool
+    default: false
+    label: Free/busy privacy mode
+    description: "When enabled, tool responses return only timestamps, status, and feed alias (event titles, locations, and descriptions are never sent to the model)."
+  cache_ttl_seconds:
+    type: int
+    default: 300
+    label: Feed cache TTL (seconds)
+    description: "How long a fetched remote ICS feed stays fresh before revalidating with ETag / If-Modified-Since."
