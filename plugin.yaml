@@ -57,7 +57,7 @@ config_schema:
     type: bool
     default: false
     label: Free/busy privacy mode
-    description: "When enabled, tool responses return only timestamps, status, and feed alias (event titles, locations, and descriptions are never sent to the model)."
+    description: "When enabled in plugin settings, privacy mode is binding across all event-returning tools and cannot be disabled by tool calls (calls may still opt in when disabled). Event records return only feed, start, end, all_day, status, and busy (titles, locations, and descriptions are never sent to the model)."
   cache_ttl_seconds:
     type: int
     default: 300

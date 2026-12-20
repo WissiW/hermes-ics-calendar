@@ -512,6 +512,189 @@ END:VCALENDAR\r
                 self.assertNotIn("987654", scrubbed)
                 self.assertEqual(sanitize_event_text("Hello\x00World\x1b", max_chars=20), "HelloWorld")
 
+    def test_configured_privacy_mode_is_binding_across_all_three_event_tools(self):
+        secret_markers = ("SECRET_BOARD_TITLE", "SECRET_VAULT_ROOM", "SECRET_MERGER_NOTES", "secret-uid-42")
+        sensitive_ics = (
+            b"BEGIN:VCALENDAR\r\n"
+            b"VERSION:2.0\r\n"
+            b"BEGIN:VEVENT\r\n"
+            b"UID:secret-uid-42@example.com\r\n"
+            b"DTSTART:20260323T100000Z\r\n"
+            b"DTEND:20260323T103000Z\r\n"
+            b"SUMMARY:SECRET_BOARD_TITLE\r\n"
+            b"LOCATION:SECRET_VAULT_ROOM\r\n"
+            b"DESCRIPTION:SECRET_MERGER_NOTES\r\n"
+            b"STATUS:CONFIRMED\r\n"
+            b"END:VEVENT\r\n"
+            b"END:VCALENDAR\r\n"
+        )
+        private_keys = {"feed", "start", "end", "all_day", "status", "busy"}
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp_path = Path(td)
+            ics_file = tmp_path / "work.ics"
+            ics_file.write_bytes(sensitive_ics)
+
+            class _FakeState:
+                def __init__(self, d: Path):
+                    self.data_dir = d
+
+            class _FakeCtx:
+                def __init__(self, d: Path, privacy_cfg):
+                    self.state = _FakeState(d)
+                    self._cfg = {
+                        "local_files": [f"work={ics_file}"],
+                        "default_timezone": "UTC",
+                        "buffer_minutes": 0,
+                        "privacy_mode": privacy_cfg,
+                        "cache_ttl_seconds": 0,
+                    }
+
+                def get_config(self, key: str, default=None):
+                    return self._cfg.get(key, default)
+
+            def _run_all_three(cfg_val, call_override):
+                ctx = _FakeCtx(tmp_path / "data", cfg_val)
+                plugin = ICSCalendarPlugin(ctx, store=FeedStore(tmp_path / "data" / "cache", ttl_seconds=0))
+
+                agenda_args = {
+                    "start": "2026-03-23",
+                    "end": "2026-03-23",
+                    "feeds": ["work"],
+                    "include_descriptions": True,
+                }
+                next_args = {"feeds": ["work"], "timezone": "UTC"}
+                conf_args = {
+                    "start": "2026-03-23T10:10:00+00:00",
+                    "end": "2026-03-23T10:20:00+00:00",
+                    "feeds": ["work"],
+                }
+                if call_override is not _UNSET:
+                    agenda_args["privacy_mode"] = call_override
+                    next_args["privacy_mode"] = call_override
+                    conf_args["privacy_mode"] = call_override
+
+                agenda_raw = plugin.handle_agenda(agenda_args)
+                with patch(
+                    "ics_calendar.plugin.utc_now",
+                    return_value=datetime(2026, 3, 23, 9, 40, tzinfo=resolve_zone("UTC")),
+                ):
+                    next_raw = plugin.handle_next_event(next_args)
+                conf_raw = plugin.handle_conflicts(conf_args)
+                return (
+                    (agenda_raw, json.loads(agenda_raw)["events"][0]),
+                    (next_raw, json.loads(next_raw)["next_event"]),
+                    (conf_raw, json.loads(conf_raw)["conflicts"][0]),
+                )
+
+            _UNSET = object()
+            # (configured, call_arg, expected_private)
+            matrix = [
+                (True, _UNSET, True),
+                (True, False, True),
+                (True, "false", True),
+                (True, 0, True),
+                (True, True, True),
+                ("true", False, True),
+                ("invalid-value", False, True),  # invalid configured value fails closed
+                (False, _UNSET, False),
+                (False, False, False),
+                (False, "false", False),
+                ("false", _UNSET, False),
+                ("false", "false", False),
+                (False, True, True),
+                (False, "true", True),
+                ("false", True, True),
+            ]
+            for cfg_val, call_arg, expected_private in matrix:
+                results = _run_all_three(cfg_val, call_arg)
+                for raw, ev in results:
+                    if expected_private:
+                        self.assertEqual(set(ev.keys()), private_keys, f"cfg={cfg_val!r} call={call_arg!r}")
+                        for marker in secret_markers:
+                            self.assertNotIn(marker, raw, f"leaked {marker} for cfg={cfg_val!r} call={call_arg!r}")
+                    else:
+                        self.assertEqual(ev["summary"], "SECRET_BOARD_TITLE", f"cfg={cfg_val!r} call={call_arg!r}")
+                        self.assertEqual(ev["location"], "SECRET_VAULT_ROOM")
+
+            # Also verify string "false" on include_descriptions does not enable descriptions
+            ctx_false = _FakeCtx(tmp_path / "data", False)
+            plugin_false = ICSCalendarPlugin(ctx_false, store=FeedStore(tmp_path / "data" / "cache", ttl_seconds=0))
+            out_desc = json.loads(
+                plugin_false.handle_agenda(
+                    {"start": "2026-03-23", "end": "2026-03-23", "feeds": ["work"], "include_descriptions": "false"}
+                )
+            )
+            self.assertNotIn("description", out_desc["events"][0])
+
+    def test_privacy_mode_config_exception_fails_closed_and_parse_errors_do_not_leak(self):
+        sensitive_ics = (
+            b"BEGIN:VCALENDAR\r\n"
+            b"VERSION:2.0\r\n"
+            b"BEGIN:VEVENT\r\n"
+            b"UID:fail-closed-1@example.com\r\n"
+            b"DTSTART:20260323T100000Z\r\n"
+            b"DTEND:20260323T103000Z\r\n"
+            b"SUMMARY:TOP_SECRET_DEAL\r\n"
+            b"LOCATION:BOARDROOM_9\r\n"
+            b"DESCRIPTION:CONFIDENTIAL_TERMS\r\n"
+            b"END:VEVENT\r\n"
+            b"END:VCALENDAR\r\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            tmp_path = Path(td)
+            ics_file = tmp_path / "work.ics"
+            ics_file.write_bytes(sensitive_ics)
+
+            class _FailingPrivacyCtx:
+                class _State:
+                    def __init__(self, d: Path):
+                        self.data_dir = d
+
+                def __init__(self, d: Path):
+                    self.state = self._State(d)
+
+                def get_config(self, key: str, default=None):
+                    if key == "privacy_mode":
+                        raise RuntimeError("config backend unavailable")
+                    if key == "local_files":
+                        return [f"work={ics_file}"]
+                    return default
+
+            plugin = ICSCalendarPlugin(
+                _FailingPrivacyCtx(tmp_path / "data"),
+                store=FeedStore(tmp_path / "data" / "cache", ttl_seconds=0),
+            )
+            agenda_raw = plugin.handle_agenda(
+                {"start": "2026-03-23", "end": "2026-03-23", "feeds": ["work"], "privacy_mode": False}
+            )
+            self.assertNotIn("TOP_SECRET_DEAL", agenda_raw)
+            self.assertNotIn("BOARDROOM_9", agenda_raw)
+            self.assertNotIn("CONFIDENTIAL_TERMS", agenda_raw)
+
+            # Parse error must never echo raw parser exception text into feed_statuses on any tool
+            def _exploding_parser(*args, **kwargs):
+                raise ValueError("Malformed line near SUMMARY:TOP_SECRET_DEAL")
+
+            with patch("ics_calendar.engine.expand_vcalendar", side_effect=_exploding_parser):
+                outputs = [
+                    plugin.handle_agenda({"start": "2026-03-23", "end": "2026-03-23", "feeds": ["work"]}),
+                    plugin.handle_free_slots({"start": "2026-03-23", "end": "2026-03-23", "feeds": ["work"]}),
+                    plugin.handle_conflicts(
+                        {"start": "2026-03-23T10:00:00+00:00", "end": "2026-03-23T10:30:00+00:00", "feeds": ["work"]}
+                    ),
+                ]
+                with patch(
+                    "ics_calendar.plugin.utc_now",
+                    return_value=datetime(2026, 3, 23, 9, 40, tzinfo=resolve_zone("UTC")),
+                ):
+                    outputs.append(plugin.handle_next_event({"feeds": ["work"]}))
+
+            for raw in outputs:
+                self.assertNotIn("TOP_SECRET_DEAL", raw)
+                parsed = json.loads(raw)
+                self.assertEqual(parsed["feed_statuses"][0]["error"], "Failed to parse ICS data")
+
 
 if __name__ == "__main__":
     unittest.main()

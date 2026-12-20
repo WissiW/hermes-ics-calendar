@@ -38,6 +38,23 @@ def _json_out(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _parse_bool(value: Any, *, default: bool = False, on_unknown: bool | None = None) -> bool:
+    """Parse boolean config/tool values strictly without Python's truthy ``bool('false')`` trap."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if s in ("1", "true", "yes", "on"):
+            return True
+        if s in ("0", "false", "no", "off", ""):
+            return False
+    return default if on_unknown is None else on_unknown
+
+
 class ICSCalendarPlugin:
     """Stateless per-call controller wired to Hermes's ``PluginContext``."""
 
@@ -76,10 +93,22 @@ class ICSCalendarPlugin:
         fallback = str(self._cfg("default_timezone", "UTC") or "UTC")
         return resolve_zone(override or fallback, fallback="UTC")
 
-    def _privacy(self, override: bool | None) -> bool:
-        if override is not None:
-            return bool(override)
-        return bool(self._cfg("privacy_mode", False))
+    def _privacy(self, requested: Any) -> bool:
+        """Resolve effective privacy mode monotonically.
+
+        Configured ``privacy_mode: true`` is a strict floor across all event-returning
+        tools and cannot be disabled by a tool call. Config read failures or invalid
+        configured values fail closed to ``True``. Individual calls may still opt into
+        extra privacy when configured ``privacy_mode`` is ``False``.
+        """
+        try:
+            raw_cfg = self.ctx.get_config("privacy_mode", False)
+        except Exception:
+            return True
+        configured = _parse_bool(raw_cfg, default=False, on_unknown=True)
+        if configured:
+            return True
+        return _parse_bool(requested, default=False, on_unknown=True)
 
     def _no_feeds_error(self) -> str:
         return _json_out(
@@ -118,7 +147,7 @@ class ICSCalendarPlugin:
             loaded = self._store().load_all(specs, selected_aliases=selected if isinstance(selected, list) else None)
             events, statuses, partial = collect_events(loaded, start_dt, end_dt, tz)
             privacy = self._privacy(params.get("privacy_mode"))
-            include_desc = bool(params.get("include_descriptions", False)) and not privacy
+            include_desc = _parse_bool(params.get("include_descriptions"), default=False) and not privacy
             return _json_out(
                 {
                     "ok": True,
@@ -141,7 +170,7 @@ class ICSCalendarPlugin:
         try:
             tz = self._resolve_tz(params.get("timezone"))
             within_days = max(1, min(90, int(params.get("within_days", 14))))
-            include_in_progress = bool(params.get("include_in_progress", True))
+            include_in_progress = _parse_bool(params.get("include_in_progress"), default=True)
             now_local = utc_now().astimezone(tz)
             end_dt = now_local + timedelta(days=within_days)
 
@@ -215,7 +244,7 @@ class ICSCalendarPlugin:
                 else self._cfg("buffer_minutes", 0)
             )
             max_slots = max(1, min(100, int(params.get("max_slots", 30))))
-            treat_tentative = bool(params.get("treat_tentative_as_busy", True))
+            treat_tentative = _parse_bool(params.get("treat_tentative_as_busy"), default=True)
 
             selected = params.get("feeds")
             loaded = self._store().load_all(specs, selected_aliases=selected if isinstance(selected, list) else None)
@@ -275,7 +304,7 @@ class ICSCalendarPlugin:
                 if params.get("buffer_minutes") is not None
                 else self._cfg("buffer_minutes", 0)
             )
-            treat_tentative = bool(params.get("treat_tentative_as_busy", True))
+            treat_tentative = _parse_bool(params.get("treat_tentative_as_busy"), default=True)
             pad = timedelta(minutes=max(0, buffer_minutes))
             selected = params.get("feeds")
             loaded = self._store().load_all(specs, selected_aliases=selected if isinstance(selected, list) else None)
@@ -313,8 +342,8 @@ _AGENDA_SCHEMA = {
             "end": {"type": "string", "description": "Window end (ISO date YYYY-MM-DD or ISO datetime; defaults to start + 1 day)."},
             "timezone": {"type": "string", "description": "Target IANA timezone (e.g. Europe/Dublin). Defaults to plugin setting."},
             "feeds": {"type": "array", "items": {"type": "string"}, "description": "Optional subset of feed aliases to query."},
-            "include_descriptions": {"type": "boolean", "description": "Include truncated event descriptions (default false; ignored in privacy_mode)."},
-            "privacy_mode": {"type": "boolean", "description": "Override privacy_mode to return timestamps/status only without event titles."},
+            "include_descriptions": {"type": "boolean", "description": "Include truncated event descriptions (default false; ignored when privacy_mode is active)."},
+            "privacy_mode": {"type": "boolean", "description": "Set true to request free/busy-only event output for this call. Cannot disable privacy_mode enabled in plugin settings."},
         },
         "required": [],
     },
@@ -330,7 +359,7 @@ _NEXT_EVENT_SCHEMA = {
             "within_days": {"type": "integer", "description": "Look-ahead window in days (1 to 90, default 14)."},
             "include_in_progress": {"type": "boolean", "description": "Include an event currently in progress (default true)."},
             "feeds": {"type": "array", "items": {"type": "string"}, "description": "Optional subset of feed aliases to query."},
-            "privacy_mode": {"type": "boolean", "description": "Override privacy_mode to omit titles and locations."},
+            "privacy_mode": {"type": "boolean", "description": "Set true to request free/busy-only event output for this call. Cannot disable privacy_mode enabled in plugin settings."},
         },
         "required": [],
     },
@@ -370,7 +399,7 @@ _CONFLICTS_SCHEMA = {
             "buffer_minutes": {"type": "integer", "description": "Optional padding in minutes around existing busy events."},
             "treat_tentative_as_busy": {"type": "boolean", "description": "Whether TENTATIVE events count as conflicts (default true)."},
             "feeds": {"type": "array", "items": {"type": "string"}, "description": "Optional subset of feed aliases to check."},
-            "privacy_mode": {"type": "boolean", "description": "Return conflicting timestamps/status without titles."},
+            "privacy_mode": {"type": "boolean", "description": "Set true to request free/busy-only conflict output for this call. Cannot disable privacy_mode enabled in plugin settings."},
         },
         "required": ["start", "end"],
     },

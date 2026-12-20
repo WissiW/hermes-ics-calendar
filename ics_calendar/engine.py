@@ -68,8 +68,8 @@ def expand_feed_events(
         return [], feed.error or "No data"
     try:
         occurrences = expand_vcalendar(feed.data, window_start, window_end, tz)
-    except Exception as exc:
-        return [], f"Failed to parse ICS data: {exc}"
+    except Exception:
+        return [], "Failed to parse ICS data"
 
     events: list[CalendarEvent] = []
     for occ in occurrences:

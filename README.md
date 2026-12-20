@@ -42,7 +42,7 @@ You can also add local `.ics` file paths under `local_files` in plugin settings 
 
 ### Privacy mode
 
-Set `privacy_mode: true` in plugin settings (or per tool call) to strip event titles, locations, and descriptions so only timestamps, busy status, and feed aliases reach the LLM.
+Set `privacy_mode: true` in plugin settings to enforce free/busy-only event output across `ics_agenda`, `ics_next_event`, and `ics_conflicts` (`ics_free_slots` never returns event records). When enabled in plugin settings, tool calls cannot weaken or disable it (event records return only `feed`, `start`, `end`, `all_day`, `status`, and `busy`, never titles, locations, or descriptions). When `privacy_mode` is `false` in settings, individual tool calls can still pass `privacy_mode: true` to opt into privacy for that call. Note that privacy mode governs model output; local cache files under `plugin-data/ics-calendar/cache/` still store fetched feed bodies as disclosed below.
 
 ## Security & Disclosure
 
