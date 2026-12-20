@@ -695,6 +695,81 @@ END:VCALENDAR\r
                 parsed = json.loads(raw)
                 self.assertEqual(parsed["feed_statuses"][0]["error"], "Failed to parse ICS data")
 
+    def test_whitespace_in_feed_url_rejected_without_echoing_secret_and_free_slots_window_buffer(self):
+        # Whitespace or control characters in secret URL must be rejected cleanly with zero path leak
+        for bad in (
+            "https://example.com/secret-token-xyz/cal .ics",
+            "https://example.com/secret-token-xyz/cal\n.ics",
+            "https://example.com/secret-token-xyz/cal\t.ics",
+        ):
+            with self.assertRaises(UnsafeFeedURLError) as cm:
+                normalize_feed_url(bad)
+            self.assertNotIn("secret-token-xyz", str(cm.exception))
+
+        # A timed meeting ending just BEFORE the requested free-slot window must still push its buffer inside
+        boundary_ics = (
+            b"BEGIN:VCALENDAR\r\n"
+            b"VERSION:2.0\r\n"
+            b"BEGIN:VEVENT\r\n"
+            b"UID:edge-before@example.com\r\n"
+            b"DTSTART:20260323T084500Z\r\n"
+            b"DTEND:20260323T085500Z\r\n"
+            b"SUMMARY:Early Sync\r\n"
+            b"STATUS:CONFIRMED\r\n"
+            b"END:VEVENT\r\n"
+            b"BEGIN:VEVENT\r\n"
+            b"UID:edge-after@example.com\r\n"
+            b"DTSTART:20260323T100500Z\r\n"
+            b"DTEND:20260323T103000Z\r\n"
+            b"SUMMARY:Next Sync\r\n"
+            b"STATUS:CONFIRMED\r\n"
+            b"END:VEVENT\r\n"
+            b"END:VCALENDAR\r\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            tmp_path = Path(td)
+            ics_file = tmp_path / "work.ics"
+            ics_file.write_bytes(boundary_ics)
+
+            class _Ctx:
+                class _State:
+                    def __init__(self, d: Path):
+                        self.data_dir = d
+
+                def __init__(self, d: Path):
+                    self.state = self._State(d)
+                    self._cfg = {
+                        "local_files": [f"work={ics_file}"],
+                        "default_timezone": "UTC",
+                        "working_hours_start": "09:00",
+                        "working_hours_end": "10:00",
+                        "working_days": "mon,tue,wed,thu,fri",
+                        "buffer_minutes": 15,
+                        "privacy_mode": False,
+                        "cache_ttl_seconds": 0,
+                    }
+
+                def get_config(self, key: str, default=None):
+                    return self._cfg.get(key, default)
+
+            plugin = ICSCalendarPlugin(_Ctx(tmp_path / "data"), store=FeedStore(tmp_path / "data" / "cache", ttl_seconds=0))
+            out = json.loads(
+                plugin.handle_free_slots(
+                    {
+                        "start": "2026-03-23T09:00:00+00:00",
+                        "end": "2026-03-23T10:00:00+00:00",
+                        "duration_minutes": 30,
+                        "feeds": ["work"],
+                    }
+                )
+            )
+            self.assertTrue(out["ok"] and not out["partial"])
+            # 08:55 + 15m = 09:10; 10:05 - 15m = 09:50 -> single 40-minute free slot [09:10, 09:50]
+            self.assertEqual(len(out["free_slots"]), 1)
+            self.assertTrue(out["free_slots"][0]["start"].startswith("2026-03-23T09:10:00"))
+            self.assertTrue(out["free_slots"][0]["end"].startswith("2026-03-23T09:50:00"))
+            self.assertEqual(out["free_slots"][0]["duration_minutes"], 40)
+
 
 if __name__ == "__main__":
     unittest.main()

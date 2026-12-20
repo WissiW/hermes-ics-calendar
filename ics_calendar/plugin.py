@@ -247,9 +247,10 @@ class ICSCalendarPlugin:
             treat_tentative = _parse_bool(params.get("treat_tentative_as_busy"), default=True)
 
             selected = params.get("feeds")
+            pad = timedelta(minutes=max(0, buffer_minutes))
             loaded = self._store().load_all(specs, selected_aliases=selected if isinstance(selected, list) else None)
             events, statuses, partial = collect_events(
-                loaded, start_dt, end_dt, tz, treat_tentative_as_busy=treat_tentative
+                loaded, start_dt - pad, end_dt + pad, tz, treat_tentative_as_busy=treat_tentative
             )
             slots = compute_free_slots(
                 events,

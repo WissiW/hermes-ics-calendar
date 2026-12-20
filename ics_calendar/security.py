@@ -94,6 +94,8 @@ def normalize_feed_url(raw_url: str) -> str:
     s = raw_url.strip()
     if not s:
         raise UnsafeFeedURLError("Feed URL is empty")
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in s):
+        raise UnsafeFeedURLError("Feed URL must not contain whitespace or control characters")
     lower = s.lower()
     if lower.startswith("webcals://"):
         s = "https://" + s[10:]

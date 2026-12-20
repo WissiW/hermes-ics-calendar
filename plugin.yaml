@@ -52,7 +52,7 @@ config_schema:
     type: int
     default: 0
     label: Default meeting buffer (minutes)
-    description: "Padding in minutes added before and after busy events when finding free slots."
+    description: "Optional padding in minutes before and after timed busy events (all-day events are unpadded) when computing free slots or conflicts."
   privacy_mode:
     type: bool
     default: false

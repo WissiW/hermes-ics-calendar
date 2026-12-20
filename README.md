@@ -2,7 +2,7 @@
 
 Zero-dependency, read-only ICS (RFC 5545) calendar agenda, conflict checking, and multi-calendar free-slot finder for [Hermes Agent](https://github.com/NousResearch/hermes-agent).
 
-Works with any calendar that exports a private or public `.ics` / `webcal://` feed (Outlook, Apple iCloud, Google Calendar secret address, Fastmail, Proton, Nextcloud, university or sports schedules) as well as local `.ics` files. Runs on **pure Python standard library only** — zero external packages, zero compiled wheels, zero OAuth setup, tested on Windows 11 ARM64, macOS, and Linux.
+Works with any calendar that exports a private or public `.ics` / `webcal://` feed (Outlook, Apple iCloud, Google Calendar secret address, Fastmail, Proton, Nextcloud, university or sports schedules) as well as local `.ics` files. Runs on **pure Python standard library only** — zero external packages, zero compiled wheels, zero OAuth setup, portable across Windows, macOS, and Linux (tested on Windows 11 ARM64).
 
 ## Tools
 
@@ -16,7 +16,7 @@ Works with any calendar that exports a private or public `.ics` / `webcal://` fe
 - **Zero external dependencies**: installs cleanly on Windows x64, Windows ARM64 (including Microsoft Store / MSIX builds without C++ Build Tools), macOS, Linux, and air-gapped containers.
 - **Exchange / Outlook Windows TZIDs**: feeds emit names like `GMT Standard Time` or `W. Europe Standard Time`. This plugin maps CLDR Windows timezone identifiers to canonical IANA zones and includes a stdlib `VTIMEZONE` / DST fallback when `tzdata` is absent on Windows.
 - **Recurrence edge cases**: expands `RRULE` (`DAILY`, `WEEKLY`, `MONTHLY` by monthday and ordinal `BYDAY`, `YEARLY`, `INTERVAL`, `COUNT`, `UNTIL`), honours `EXDATE` exclusions, `RDATE`, `RECURRENCE-ID` moved instances, `STATUS:CANCELLED`, and `TRANSP:TRANSPARENT` (free reminders/birthdays do not block availability).
-- **Fail-closed availability**: if any configured feed errors or serves a stale cached copy, results return `partial: true` with an explicit warning and the failing feed alias so an unreachable calendar is never mistaken for free time.
+- **Partial-result warnings**: if any configured feed errors or serves a stale cached copy, `ics_free_slots` and `ics_conflicts` return `partial: true` with an explicit warning and the failing feed alias (and `ics_agenda` / `ics_next_event` also flag `partial: true` with per-feed statuses) so an unreachable calendar is never mistaken for confirmed availability.
 
 ## Installation & Configuration
 
@@ -47,7 +47,7 @@ Set `privacy_mode: true` in plugin settings to enforce free/busy-only event outp
 ## Security & Disclosure
 
 - **Read-only**: never writes, creates, modifies, or deletes calendar events.
-- **Network calls**: performs HTTPS `GET` requests only to the exact feed URLs you configure (`webcal://` is upgraded to `https://`; plain `http://`, embedded `user:pass@` credentials, `localhost`, loopback, link-local, and private RFC1918 IP addresses are blocked on both initial requests and every redirect hop, up to 5 hops, 12 s timeout, 10 MiB max body).
+- **Network calls**: performs HTTPS `GET` requests only to your configured feed URLs and their validated HTTPS redirect targets (`webcal://` is upgraded to `https://`; plain `http://`, embedded `user:pass@` credentials, `localhost`, loopback, link-local, and private RFC1918 IP addresses are blocked on both initial requests and every redirect hop, up to 5 hops, 12 s socket timeout, 10 MiB max body).
 - **Local storage**: caches feed bodies and `ETag`/`Last-Modified` headers under Hermes's profile-scoped `plugin-data/ics-calendar/cache/`, keyed by SHA-256 hash so raw feed URLs are never written to filenames, metadata, logs, or tool outputs.
 - **Secrets**: reads `ICS_CALENDAR_FEEDS` exclusively via `agent.secret_scope.get_secret` and scrubs error messages with `agent.redact.redact_sensitive_text(..., force=True)`.
 - **No self-updater, no background daemon, no shell execution, no telemetry, no private Hermes core imports.**
